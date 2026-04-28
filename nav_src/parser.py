@@ -26,7 +26,7 @@ def parse_args():
 
     # Agent
     parser.add_argument('--temperature', type=float, default=0.0, help='temperature for llm')
-    parser.add_argument('--llm_model_name', type=str, default='app-cwtopb-1764155124595787091', help='llm model name')
+    parser.add_argument('--llm_model_name', type=str, default='qwen3.5-plus', help='llm model name')
     parser.add_argument(
         '--api_key', type=str, default='',
         help='OpenAI-compatible API key; empty uses OPENAI_COMPAT_API_KEY in parser.py or env',
