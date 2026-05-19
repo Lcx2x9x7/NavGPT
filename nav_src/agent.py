@@ -41,6 +41,7 @@ from prompt.planner_prompt import (
     VLN_ORCHESTRATOR_PROMPT,
     VLN_GPT4_PROMPT,
     VLN_GPT35_PROMPT,
+    EXPERIENCE_FOLD_PROMPT,
 )
 
 FINAL_ANSWER_ACTION = "Final Answer:"
@@ -115,27 +116,78 @@ class NavGPTOutputParser(AgentOutputParser):
 class VLNAgent(ZeroShotAgent):
 
     history: Optional[List[str]] = None 
+    nav_experience: Optional[str] = None
+    use_experience_fold: bool = False
+    fold_threshold: int = 3
+    experience_chain: Optional[Any] = None
+    cur_instruction: Optional[str] = None
 
+    def _build_trajectory_history(
+        self, intermediate_steps: List[Tuple[AgentAction, str]], include_last_n: int = 0
+    ) -> str:
+        end_idx = len(intermediate_steps) - include_last_n if include_last_n > 0 else len(intermediate_steps)
+        if end_idx <= 0:
+            return ""
+        text = ""
+        nav_step = 1
+        for i, (action, observation) in enumerate(intermediate_steps[:end_idx]):
+            text += f"[Step {i+1}]\n"
+            text += f"Thought: {action.log.strip()}\n"
+            if action.tool == MAKE_ACTION_TOOL_NAME:
+                text += f"Action: {action.tool}\nAction Input: \"{action.tool_input}\"\n"
+                if i < end_idx - 1:
+                    text += f"Observation (summary): {self.history[nav_step]}\n\n"
+                else:
+                    text += f"Observation: {observation[:500]}\n\n"
+                nav_step += 1
+            else:
+                text += f"Action: {action.tool}\nAction Input: \"{action.tool_input}\"\n"
+                text += f"Observation: {observation[:300]}\n\n"
+        return text
+    
     def _construct_scratchpad(
         self, intermediate_steps: List[Tuple[AgentAction, str]]
     ) -> Union[str, List[BaseMessage]]:
         """Construct the scratchpad that lets the agent continue its thought process."""
-        thoughts = ""
-        nav_step = 1
-        for i, (action, observation) in enumerate(intermediate_steps):
-            thoughts += action.log
-            if (i == len(intermediate_steps) - 1) or (action.tool != MAKE_ACTION_TOOL_NAME):
-                thoughts += f"\n{self.observation_prefix}{observation}\n{self.llm_prefix}"
-            else:
-                thoughts += f"\n{self.observation_prefix}{self.history[nav_step]}\n{self.llm_prefix}"
-                nav_step += 1
-        return thoughts
+        n_steps = len(intermediate_steps)
+
+        if self.use_experience_fold and self.nav_experience and n_steps >= self.fold_threshold:
+            thoughts = f"\n[Navigation Experience Summary]\n{self.nav_experience}\n\n"
+            thoughts += "[Recent Steps]\n"
+            keep_last = min(2, n_steps)
+            start_recent = n_steps - keep_last
+            nav_step = 1
+            for i in range(start_recent):
+                if intermediate_steps[i][0].tool == MAKE_ACTION_TOOL_NAME:
+                    nav_step += 1
+            for i in range(start_recent, n_steps):
+                action, observation = intermediate_steps[i]
+                thoughts += action.log
+                if i == n_steps - 1 or action.tool != MAKE_ACTION_TOOL_NAME:
+                    thoughts += f"\n{self.observation_prefix}{observation}\n{self.llm_prefix}"
+                else:
+                    thoughts += f"\n{self.observation_prefix}{self.history[nav_step]}\n{self.llm_prefix}"
+                    nav_step += 1
+            return thoughts
+        else:
+            thoughts = ""
+            nav_step = 1
+            for i, (action, observation) in enumerate(intermediate_steps):
+                thoughts += action.log
+                if (i == len(intermediate_steps) - 1) or (action.tool != MAKE_ACTION_TOOL_NAME):
+                    thoughts += f"\n{self.observation_prefix}{observation}\n{self.llm_prefix}"
+                else:
+                    thoughts += f"\n{self.observation_prefix}{self.history[nav_step]}\n{self.llm_prefix}"
+                    nav_step += 1
+            return thoughts
 
     def get_full_inputs(
         self, intermediate_steps: List[Tuple[AgentAction, str]], **kwargs: Any
     ) -> Dict[str, Any]:
         """Create the full inputs for the LLMChain from intermediate steps."""
-        thoughts = self._construct_scratchpad(intermediate_steps)[-MAX_SCRATCHPAD_LENGTH:]
+        thoughts = self._construct_scratchpad(intermediate_steps)
+        if not (self.use_experience_fold and self.nav_experience and len(intermediate_steps) >= self.fold_threshold):
+            thoughts = thoughts[-MAX_SCRATCHPAD_LENGTH:]
         new_inputs = {"agent_scratchpad": thoughts, "stop": self._stop}
         if len(intermediate_steps) == 0:
             full_inputs = {**kwargs, **new_inputs}
@@ -217,6 +269,17 @@ class NavAgent(BaseAgent):
             input_variables=["instruction"],
         )
         self.plan_chain = LLMChain(llm=self.llm, prompt=plan_prompt)
+
+        if getattr(config, 'use_experience_fold', False):
+            experience_prompt = PromptTemplate(
+                template=EXPERIENCE_FOLD_PROMPT,
+                input_variables=["instruction", "trajectory_history"],
+            )
+            self.experience_chain = LLMChain(llm=self.llm, prompt=experience_prompt)
+            self.agent_executor.agent.use_experience_fold = True
+            self.agent_executor.agent.fold_threshold = getattr(config, 'fold_threshold', 3)
+        else:
+            self.experience_chain = None
     
     def parse_action(self, llm_output: str) -> Tuple[str, str]:
         regex = r"(.*?)Final Answer:[\s]*(.*)"
@@ -350,7 +413,9 @@ class NavAgent(BaseAgent):
         } for ob in obs]
         # Record the history of actions taken
         self.agent_executor.agent.history = [f'Navigation start, no actions taken yet.\nCurrent viewpoint "{obs[0]["viewpoint"]}": Scene from the viewpoint is a {obs[0]["obs_summary"]}']
-
+        self.agent_executor.agent.nav_experience = None
+        self.nav_step_count = 0
+        
     def _create_make_action_tool(
             self,
             llm: BaseLanguageModel,
@@ -443,6 +508,25 @@ class NavAgent(BaseAgent):
                 history = self.get_history(new_obs, turned_angle)
             
             self.agent_executor.agent.history.append(history)
+            self.nav_step_count += 1
+
+            if (self.experience_chain is not None
+                    and self.nav_step_count >= self.agent_executor.agent.fold_threshold):
+                traj_history = ""
+                for step_i, h in enumerate(self.agent_executor.agent.history):
+                    traj_history += f"[Step {step_i}] {h}\n"
+                for step_i, d in enumerate(self.traj[0]['details']):
+                    traj_history += f"[Detail Step {step_i+1}] Moved to viewpoint {d['viewpointID']}, {d['turned_angle']}\n"
+                traj_history += f"[Detail Step {self.nav_step_count}] Moved to viewpoint {action}, {turned_angle}\n"
+                try:
+                    experience = self.experience_chain.run(
+                        instruction=self.cur_action_plan,
+                        trajectory_history=traj_history,
+                    )
+                    self.agent_executor.agent.nav_experience = experience.strip()
+                except Exception as e:
+                    warnings.warn(f"Experience fold generation failed: {e}")
+
             # Record single step detail
             if self.config.use_tool_chain:
                 detail = {

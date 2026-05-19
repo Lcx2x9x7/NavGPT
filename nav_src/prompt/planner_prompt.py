@@ -244,6 +244,25 @@ Instruction: {action_plan}
 Initial Observation: {init_observation}
 Thought: I should start navigation according to the instruction, {agent_scratchpad}"""
 
+EXPERIENCE_FOLD_PROMPT = """You are an expert navigation assistant. Given the navigation instruction, the trajectory history of an indoor navigation agent, summarize the navigation experience so far into a structured memory.
+
+You must extract and organize the following information from the history:
+1. Visited Places: List the viewpoints visited in order, with a brief scene description for each.
+2. Spatial Layout: Describe the spatial connections between visited places (e.g., "the office connects south to a hallway, the hallway ends at a staircase").
+3. Dead Ends / Mistakes: Note any invalid actions, revisited viewpoints, or wrong directions taken.
+4. Instruction Progress: Quote the relevant parts of the instruction and mark which sub-goals have been completed and which remain.
+5. Key Landmarks: List distinctive objects or scene features observed that are relevant to the instruction.
+6. Lesson Learned: Based on the trajectory so far, what should the agent focus on or avoid in the next steps?
+
+Be concise but preserve all navigation-critical information. Do NOT fabricate information not present in the history.
+
+Navigation Instruction: {instruction}
+
+Trajectory History (from start to current):
+{trajectory_history}
+
+Structured Navigation Experience:"""
+
 VLN_GPT35_PROMPT = """As an intelligent embodied agent, you will navigate an indoor environment to reach a target viewpoint based on a given instruction, performing the Vision and Language Navigation (VLN) task. You'll move among static positions within a pre-defined graph, aiming for minimal steps.
 
 You will receive a trajectory instruction at the start and will have access to step history (your Thought, Action, Action Input and Obeservation after the Begin! sign) and current viewpoint observation (including scene descriptions, objects, and navigable directions/distances within 3 meters) during navigation. Orientations range from -180 to 180 degrees, with 0 being forward, right 90 rightward, right/left 180 backward, and left 90 leftward.

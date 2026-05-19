@@ -60,6 +60,8 @@ def parse_args():
     parser.add_argument('--use_tool_chain', action='store_true', default=False)
     parser.add_argument('--use_navigable', action='store_true', default=False)
     parser.add_argument('--use_single_action', action='store_true', default=True)
+    parser.add_argument('--use_experience_fold', action='store_true', default=False)
+    parser.add_argument('--fold_threshold', type=int, default=3, help='start folding after N navigation steps')
 
     parser.add_argument('--detailed_output', action='store_true', default=True)
 
