@@ -29,6 +29,10 @@ class BaseAgent(object):
                 output[-1]['llm_output'] = v['llm_output']
                 output[-1]['llm_thought'] = v['llm_thought']
                 output[-1]['llm_observation'] = v['llm_observation']
+                output[-1]['token_stats'] = v.get('token_stats', [])
+                output[-1]['prompt_tokens'] = v.get('prompt_tokens', 0)
+                output[-1]['scratchpad_tokens'] = v.get('scratchpad_tokens', 0)
+                output[-1]['nav_experience'] = v.get('nav_experience')
         return output
 
     def rollout(self, **args):

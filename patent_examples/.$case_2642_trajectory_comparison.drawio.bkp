@@ -1,0 +1,163 @@
+<mxfile host="Electron" agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) draw.io/25.0.2 Chrome/128.0.6613.186 Electron/32.2.5 Safari/537.36" version="25.0.2">
+  <diagram id="case5246-trajectory" name="Case5246轨迹对比">
+    <mxGraphModel dx="1834" dy="1249" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="1400" pageHeight="900" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="mapBg" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FAFAFA;strokeColor=#D0D7DE;arcSize=6;" parent="1" vertex="1">
+          <mxGeometry x="60" y="120" width="840" height="700" as="geometry" />
+        </mxCell>
+        <mxCell id="legendGt" value="GT 参考轨迹" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EAF8EF;strokeColor=#4FA36A;fontSize=14;align=center;verticalAlign=middle;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="140" y="770" width="156" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="legendFold" value="历史重构增强：成功" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#EAF2FF;strokeColor=#4D7FE6;fontSize=14;align=center;verticalAlign=middle;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="310" y="770" width="156" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="legendBase" value="Baseline 预测：失败" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FDECEC;strokeColor=#D46A6A;fontSize=14;align=center;verticalAlign=middle;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="480" y="770" width="156" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="legendCand" value="灰色：共同前三步" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F2F2F2;strokeColor=#999999;fontSize=14;align=center;verticalAlign=middle;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="650" y="770" width="156" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="gt1" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=5;strokeColor=#4FA36A;dashed=1;dashPattern=8 6;" parent="1" source="n590" target="n099" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="gt2" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=5;strokeColor=#4FA36A;dashed=1;dashPattern=8 6;" parent="1" source="n099" target="n273" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="gt3" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=5;strokeColor=#4FA36A;dashed=1;dashPattern=8 6;" parent="1" source="n273" target="n215" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="gt4" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=5;strokeColor=#4FA36A;dashed=1;dashPattern=8 6;" parent="1" source="n215" target="n714" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="gt5" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=5;strokeColor=#4FA36A;dashed=1;dashPattern=8 6;" parent="1" source="n714" target="n6ff" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="fold1" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#777777;" parent="1" source="n590" target="n716" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="235" y="248" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fold2" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#777777;" parent="1" source="n716" target="n590" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="235" y="348" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fold3" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#777777;" parent="1" source="n590" target="n716" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="235" y="263" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="fold4" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#4D7FE6;" parent="1" source="n716" target="n099" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="fold5" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#4D7FE6;" parent="1" source="n099" target="n273" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="fold6" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#4D7FE6;" parent="1" source="n273" target="n215" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="fold7" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#4D7FE6;" parent="1" source="n215" target="nd04" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="base1" value="" style="endArrow=none;html=1;strokeColor=none;opacity=0;" parent="1" source="n590" target="n716" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="base2" value="" style="endArrow=none;html=1;strokeColor=none;opacity=0;" parent="1" source="n590" target="n716" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="base3" value="" style="endArrow=none;html=1;strokeColor=none;opacity=0;" parent="1" source="n590" target="n716" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="base4" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#D46A6A;" parent="1" source="n716" target="n590" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="base5" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#D46A6A;" parent="1" source="n590" target="n997" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="gt6" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=5;strokeColor=#4FA36A;dashed=1;dashPattern=8 6;" parent="1" source="n6ff" target="nK" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="fold8" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#4D7FE6;" parent="1" source="nd04" target="n714" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="fold9" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#4D7FE6;" parent="1" source="n714" target="n6ff" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="fold10" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#4D7FE6;" parent="1" source="n6ff" target="nK" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="base6" value="" style="endArrow=block;html=1;rounded=0;strokeWidth=4;strokeColor=#D46A6A;" parent="1" source="n997" target="n0b1" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="n590" value="A&#xa;起点" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFF4D6;strokeColor=#C89B2C;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="140" y="278" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n716" value="B&#xa;楼梯" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#777777;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="330" y="278" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n997" value="C&#xa;错误分支" style="ellipse;whiteSpace=wrap;html=1;fillColor=#F8D7DA;strokeColor=#C94C4C;fontSize=13;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="400" y="203" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n0b1" value="D&#xa;错误终点" style="ellipse;whiteSpace=wrap;html=1;fillColor=#F8D7DA;strokeColor=#C94C4C;fontSize=13;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="645" y="203" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n099" value="E&#xa;继续下楼" style="ellipse;whiteSpace=wrap;html=1;fillColor=#EAF2FF;strokeColor=#4D7FE6;fontSize=13;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="330" y="398" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n273" value="F&#xa;走廊" style="ellipse;whiteSpace=wrap;html=1;fillColor=#EAF2FF;strokeColor=#4D7FE6;fontSize=13;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="330" y="513" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n215" value="G&#xa;走廊" style="ellipse;whiteSpace=wrap;html=1;fillColor=#EAF2FF;strokeColor=#4D7FE6;fontSize=13;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="432" y="459" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="nd04" value="H&#xa;过渡点" style="ellipse;whiteSpace=wrap;html=1;fillColor=#EAF2FF;strokeColor=#4D7FE6;fontSize=13;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="547" y="544" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n714" value="I&#xa;房间入口" style="ellipse;whiteSpace=wrap;html=1;fillColor=#EAF2FF;strokeColor=#4D7FE6;fontSize=13;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="662" y="544" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n6ff" value="J&#xa;房间内部" style="ellipse;whiteSpace=wrap;html=1;fillColor=#EAF2FF;strokeColor=#4D7FE6;fontSize=13;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="777" y="544" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="nK" value="K&#xa;目标点" style="ellipse;whiteSpace=wrap;html=1;fillColor=#DFF3E5;strokeColor=#2E8B57;fontSize=14;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="777" y="669" width="60" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="nL" value="" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=none;opacity=0;fontSize=1;" parent="1" vertex="1">
+          <mxGeometry x="-200" y="-200" width="1" height="1" as="geometry" />
+        </mxCell>
+        <mxCell id="nM" value="" style="ellipse;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=none;opacity=0;fontSize=1;" parent="1" vertex="1">
+          <mxGeometry x="-200" y="-200" width="1" height="1" as="geometry" />
+        </mxCell>
+        <mxCell id="rightPanel" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#D0D7DE;arcSize=6;" parent="1" vertex="1">
+          <mxGeometry x="913" y="120" width="390" height="700" as="geometry" />
+        </mxCell>
+        <mxCell id="rightTitle" value="&lt;font style=&quot;font-size: 18px;&quot;&gt;轨迹序列与字母对应关系&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;fontSize=20;fontStyle=1;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="943" y="140" width="350" height="35" as="geometry" />
+        </mxCell>
+        <mxCell id="mapping" value="&lt;font style=&quot;font-size: 16px;&quot;&gt;&lt;font style=&quot;&quot;&gt;字母对应关系&lt;/font&gt;&lt;br&gt;&lt;font style=&quot;&quot;&gt;A = start / 初始视点&lt;br&gt;B = stairs / 楼梯往返点&lt;br&gt;C = wrong branch / 错误分支点&lt;br&gt;D = wrong end / baseline 错误终点&lt;br&gt;E = downstairs / 下楼延续点&lt;br&gt;F = hallway / 走廊节点&lt;br&gt;G = hallway / 走廊推进点&lt;br&gt;H = transition / fold 中间节点&lt;br&gt;I = room entry / 房间入口附近&lt;br&gt;J = room / 房间内部节点&lt;br&gt;K = goal / 目标房间等待点&lt;/font&gt;&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FAFAFA;strokeColor=#D0D7DE;fontSize=11;align=left;verticalAlign=top;spacing=10;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="943" y="185" width="330" height="270" as="geometry" />
+        </mxCell>
+        <mxCell id="gtSeq" value="&lt;div style=&quot;text-align: justify;&quot;&gt;&lt;span style=&quot;background-color: initial;&quot;&gt;GT 参考轨迹（绿色虚线）&lt;/span&gt;&lt;/div&gt;&lt;div style=&quot;text-align: justify;&quot;&gt;&lt;span style=&quot;background-color: initial;&quot;&gt;A → E → F → G → I → J → K&lt;/span&gt;&lt;/div&gt;&lt;div style=&quot;text-align: justify;&quot;&gt;&lt;span style=&quot;background-color: initial;&quot;&gt;物理意义：正确路线直接离开起点楼梯区域，继续下楼并沿走廊进入目标房间。&lt;/span&gt;&lt;/div&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F7FFF9;strokeColor=#B8DFC2;fontSize=14;align=left;verticalAlign=top;spacing=12;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="943" y="465" width="330" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="foldSeq" value="&lt;div style=&quot;text-align: justify;&quot;&gt;&lt;span style=&quot;background-color: initial;&quot;&gt;动态历史重构增强后预测轨迹（蓝色实线，成功）&lt;/span&gt;&lt;/div&gt;&lt;div style=&quot;text-align: justify;&quot;&gt;&lt;span style=&quot;background-color: initial;&quot;&gt;A → B → A → B → E → F → G → H → I → J → K&lt;/span&gt;&lt;/div&gt;&lt;div style=&quot;text-align: justify;&quot;&gt;&lt;span style=&quot;background-color: initial;&quot;&gt;物理意义：前三步与 baseline 相同；第3步后触发 fold，第4步从 B 转向 E，跳出 A/B 循环并继续下楼。&lt;/span&gt;&lt;/div&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#F7FAFF;strokeColor=#B7CCF6;fontSize=14;align=left;verticalAlign=top;spacing=12;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="943" y="570" width="330" height="125" as="geometry" />
+        </mxCell>
+        <mxCell id="baseSeq" value="&lt;div style=&quot;text-align: justify;&quot;&gt;&lt;span style=&quot;background-color: initial;&quot;&gt;Baseline 预测轨迹（红色实线，失败）&lt;/span&gt;&lt;/div&gt;&lt;div style=&quot;text-align: justify;&quot;&gt;&lt;span style=&quot;background-color: initial;&quot;&gt;A → B → A → B → A → C → D&lt;/span&gt;&lt;/div&gt;&lt;div style=&quot;text-align: justify;&quot;&gt;&lt;span style=&quot;background-color: initial;&quot;&gt;物理意义：前三步后仍在 A/B 楼梯区域循环，第4步继续回到 A，随后转入错误分支并停止。&lt;/span&gt;&lt;/div&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#FFF7F7;strokeColor=#E0A3A3;fontSize=14;align=left;verticalAlign=top;spacing=12;arcSize=8;" parent="1" vertex="1">
+          <mxGeometry x="943" y="705" width="330" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="&lt;font style=&quot;font-size: 18px;&quot; color=&quot;#000000&quot;&gt;&lt;b style=&quot;&quot;&gt;任务指令&lt;/b&gt;：下楼梯，右转并继续下楼，沿走廊直行并稍微向右前进，进入右侧房间，并在那里等待。&lt;/font&gt;" style="text;html=1;strokeColor=none;fillColor=none;fontSize=15;fontColor=#555555;align=center;verticalAlign=middle;" parent="1" vertex="1">
+          <mxGeometry x="40" y="140" width="900" height="32" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

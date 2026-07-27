@@ -61,7 +61,10 @@ def parse_args():
     parser.add_argument('--use_navigable', action='store_true', default=False)
     parser.add_argument('--use_single_action', action='store_true', default=True)
     parser.add_argument('--use_experience_fold', action='store_true', default=False)
+    parser.add_argument('--fold_mode', type=str, default='external', choices=['external', 'self'],
+                        help='external uses a separate summarizer call; self asks the navigation model to output the same structured fold memory')
     parser.add_argument('--fold_threshold', type=int, default=3, help='start folding after N navigation steps')
+    parser.add_argument('--fold_interval', type=int, default=3, help='refresh fold memory every N steps after the threshold')
 
     parser.add_argument('--detailed_output', action='store_true', default=True)
 
@@ -113,4 +116,3 @@ def postprocess_args(args):
     args.api_base = base
 
     return args
-

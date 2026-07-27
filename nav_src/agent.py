@@ -47,6 +47,7 @@ from prompt.planner_prompt import (
 FINAL_ANSWER_ACTION = "Final Answer:"
 EXCEPTION_TOOL_NAME = "_Exception"
 MAX_SCRATCHPAD_LENGTH = 7000
+SELF_FOLD_REQUIRED_MARKER = "[Self-Fold Output Required]"
 
 MISSING_ACTION_AFTER_THOUGHT_ERROR_MESSAGE = (
     "Invalid Format: Missing 'Action:' after 'Thought:"
@@ -57,6 +58,46 @@ MISSING_ACTION_INPUT_AFTER_ACTION_ERROR_MESSAGE = (
 FINAL_ANSWER_AND_PARSABLE_ACTION_ERROR_MESSAGE = (
     "Parsing LLM output produced both a final answer and a parse-able action:"
 )
+
+
+def _count_text_tokens(llm: BaseLanguageModel, text: str) -> Tuple[int, str]:
+    """Count tokens with the model tokenizer when available, else use a stable estimate."""
+    text = text or ""
+    try:
+        return int(llm.get_num_tokens(text)), "llm.get_num_tokens"
+    except Exception:
+        # Fallback: count CJK chars, alphanumeric spans, and punctuation-like units.
+        pieces = re.findall(r"[\u4e00-\u9fff]|[A-Za-z0-9_]+|[^\sA-Za-z0-9_\u4e00-\u9fff]", text)
+        return len(pieces), "regex_estimate"
+
+
+def _extract_structured_experience(text: str) -> Optional[str]:
+    """Extract the self-fold memory block emitted by the navigation model."""
+    if not text:
+        return None
+    match = re.search(
+        r"Structured Navigation Experience\s*:\s*(.*?)(?=\n\s*(?:Thought|Action|Final Answer)\s*:|\Z)",
+        text,
+        re.DOTALL | re.IGNORECASE,
+    )
+    if not match:
+        return None
+    experience = match.group(1).strip()
+    if not experience or experience.lower() in {"none", "n/a"}:
+        return None
+    return experience
+
+
+def _strip_structured_experience(text: str) -> str:
+    """Remove self-fold memory from an action log before replaying recent steps."""
+    if not text:
+        return text
+    return re.sub(
+        r"\s*Structured Navigation Experience\s*:\s*.*?(?=\n\s*(?:Thought|Action|Final Answer)\s*:|\Z)",
+        "\n",
+        text,
+        flags=re.DOTALL | re.IGNORECASE,
+    ).lstrip()
 
 
 class NavGPTOutputParser(AgentOutputParser):
@@ -70,7 +111,8 @@ class NavGPTOutputParser(AgentOutputParser):
         regex = (
             r"Action\s*\d*\s*:[\s]*(.*?)[\s]*Action\s*\d*\s*Input\s*\d*\s*:[\s]*\"?([a-fA-F0-9]{32})\"?"
         )
-        action_match = re.search(regex, text, re.DOTALL)
+        action_matches = list(re.finditer(regex, text, re.DOTALL))
+        action_match = action_matches[-1] if action_matches else None
         if action_match:
             if includes_answer:
                 raise OutputParserException(
@@ -118,9 +160,12 @@ class VLNAgent(ZeroShotAgent):
     history: Optional[List[str]] = None 
     nav_experience: Optional[str] = None
     use_experience_fold: bool = False
+    fold_mode: str = "external"
     fold_threshold: int = 3
+    fold_interval: int = 3
     experience_chain: Optional[Any] = None
     cur_instruction: Optional[str] = None
+    token_stats: Optional[List[Dict[str, Any]]] = None
 
     def _build_trajectory_history(
         self, intermediate_steps: List[Tuple[AgentAction, str]], include_last_n: int = 0
@@ -144,15 +189,57 @@ class VLNAgent(ZeroShotAgent):
                 text += f"Action: {action.tool}\nAction Input: \"{action.tool_input}\"\n"
                 text += f"Observation: {observation[:300]}\n\n"
         return text
+
+    def _sync_self_fold_from_steps(
+        self, intermediate_steps: List[Tuple[AgentAction, str]]
+    ) -> None:
+        if not (self.use_experience_fold and self.fold_mode == "self"):
+            return
+        interval = max(1, self.fold_interval)
+        for idx in range(len(intermediate_steps) - 1, -1, -1):
+            if idx < self.fold_threshold:
+                continue
+            if (idx - self.fold_threshold) % interval != 0:
+                continue
+            action, _ = intermediate_steps[idx]
+            experience = _extract_structured_experience(action.log)
+            if experience:
+                self.nav_experience = experience
+                return
+
+    def _build_self_fold_request(self, n_steps: int) -> str:
+        if not (
+            self.use_experience_fold
+            and self.fold_mode == "self"
+            and n_steps >= self.fold_threshold
+            and (n_steps - self.fold_threshold) % max(1, self.fold_interval) == 0
+        ):
+            return ""
+        return (
+            f"\n{SELF_FOLD_REQUIRED_MARKER}\n"
+            "Before choosing the next action, refresh the compact navigation memory. "
+            "Output this block exactly once, then continue with Thought, Action, and Action Input.\n"
+            "Structured Navigation Experience:\n"
+            "1. Current State: current viewpoint, orientation clue, and what is visible now.\n"
+            "2. Route Progress: instruction sub-goals completed and the next unresolved sub-goal.\n"
+            "3. Visited / Avoid: visited viewpoint IDs, invalid moves, loops, or directions to avoid.\n"
+            "4. Useful Cues: landmarks and spatial relations that matter for the next choice.\n"
+            "5. Next Bias: one short recommendation for the next decision, without naming an ID unless it is visible/navigable.\n"
+            "Keep it short, preserve exact viewpoint IDs, do not fabricate information, and do not create lines labeled "
+            "Action: or Action Input: inside the Structured Navigation Experience block.\n\n"
+        )
     
     def _construct_scratchpad(
         self, intermediate_steps: List[Tuple[AgentAction, str]]
     ) -> Union[str, List[BaseMessage]]:
         """Construct the scratchpad that lets the agent continue its thought process."""
         n_steps = len(intermediate_steps)
+        self._sync_self_fold_from_steps(intermediate_steps)
+        self_fold_request = self._build_self_fold_request(n_steps)
 
         if self.use_experience_fold and self.nav_experience and n_steps >= self.fold_threshold:
-            thoughts = f"\n[Navigation Experience Summary]\n{self.nav_experience}\n\n"
+            thoughts = self_fold_request
+            thoughts += f"\n[Navigation Experience Summary]\n{self.nav_experience}\n\n"
             thoughts += "[Recent Steps]\n"
             keep_last = min(2, n_steps)
             start_recent = n_steps - keep_last
@@ -162,7 +249,7 @@ class VLNAgent(ZeroShotAgent):
                     nav_step += 1
             for i in range(start_recent, n_steps):
                 action, observation = intermediate_steps[i]
-                thoughts += action.log
+                thoughts += _strip_structured_experience(action.log)
                 if i == n_steps - 1 or action.tool != MAKE_ACTION_TOOL_NAME:
                     thoughts += f"\n{self.observation_prefix}{observation}\n{self.llm_prefix}"
                 else:
@@ -170,7 +257,7 @@ class VLNAgent(ZeroShotAgent):
                     nav_step += 1
             return thoughts
         else:
-            thoughts = ""
+            thoughts = self_fold_request
             nav_step = 1
             for i, (action, observation) in enumerate(intermediate_steps):
                 thoughts += action.log
@@ -187,14 +274,45 @@ class VLNAgent(ZeroShotAgent):
         """Create the full inputs for the LLMChain from intermediate steps."""
         thoughts = self._construct_scratchpad(intermediate_steps)
         if not (self.use_experience_fold and self.nav_experience and len(intermediate_steps) >= self.fold_threshold):
-            thoughts = thoughts[-MAX_SCRATCHPAD_LENGTH:]
+            if SELF_FOLD_REQUIRED_MARKER in thoughts:
+                request, _, rest = thoughts.partition("\n\n")
+                thoughts = request + "\n\n" + rest[-MAX_SCRATCHPAD_LENGTH:]
+            else:
+                thoughts = thoughts[-MAX_SCRATCHPAD_LENGTH:]
         new_inputs = {"agent_scratchpad": thoughts, "stop": self._stop}
         if len(intermediate_steps) == 0:
             full_inputs = {**kwargs, **new_inputs}
         else:
             kwargs["init_observation"] = self.history[0]
             full_inputs = {**kwargs, **new_inputs}
+        self._record_token_stats(full_inputs, thoughts)
         return full_inputs
+
+    def _record_token_stats(self, full_inputs: Dict[str, Any], scratchpad: str) -> None:
+        if self.token_stats is None:
+            self.token_stats = []
+        prompt_inputs = {
+            key: full_inputs[key]
+            for key in self.llm_chain.prompt.input_variables
+            if key in full_inputs
+        }
+        try:
+            prompt_text = self.llm_chain.prompt.format(**prompt_inputs)
+        except Exception:
+            prompt_text = ""
+        prompt_tokens, prompt_method = _count_text_tokens(self.llm_chain.llm, prompt_text)
+        scratchpad_tokens, scratchpad_method = _count_text_tokens(self.llm_chain.llm, scratchpad)
+        self.token_stats.append({
+            "call_index": len(self.token_stats) + 1,
+            "prompt_tokens": prompt_tokens,
+            "scratchpad_tokens": scratchpad_tokens,
+            "scratchpad_chars": len(scratchpad or ""),
+            "agent_scratchpad": scratchpad,
+            "prompt_token_method": prompt_method,
+            "scratchpad_token_method": scratchpad_method,
+            "fold_mode": self.fold_mode if self.use_experience_fold else "none",
+            "has_navigation_experience": bool(self.nav_experience),
+        })
 
 class NavAgent(BaseAgent):
     def __init__(
@@ -270,14 +388,23 @@ class NavAgent(BaseAgent):
         )
         self.plan_chain = LLMChain(llm=self.llm, prompt=plan_prompt)
 
-        if getattr(config, 'use_experience_fold', False):
+        fold_mode = getattr(config, 'fold_mode', 'external')
+        if getattr(config, 'use_experience_fold', False) and fold_mode == 'external':
             experience_prompt = PromptTemplate(
                 template=EXPERIENCE_FOLD_PROMPT,
                 input_variables=["instruction", "trajectory_history"],
             )
             self.experience_chain = LLMChain(llm=self.llm, prompt=experience_prompt)
             self.agent_executor.agent.use_experience_fold = True
+            self.agent_executor.agent.fold_mode = 'external'
             self.agent_executor.agent.fold_threshold = getattr(config, 'fold_threshold', 3)
+            self.agent_executor.agent.fold_interval = getattr(config, 'fold_interval', 3)
+        elif getattr(config, 'use_experience_fold', False) and fold_mode == 'self':
+            self.experience_chain = None
+            self.agent_executor.agent.use_experience_fold = True
+            self.agent_executor.agent.fold_mode = 'self'
+            self.agent_executor.agent.fold_threshold = getattr(config, 'fold_threshold', 3)
+            self.agent_executor.agent.fold_interval = getattr(config, 'fold_interval', 3)
         else:
             self.experience_chain = None
     
@@ -414,6 +541,7 @@ class NavAgent(BaseAgent):
         # Record the history of actions taken
         self.agent_executor.agent.history = [f'Navigation start, no actions taken yet.\nCurrent viewpoint "{obs[0]["viewpoint"]}": Scene from the viewpoint is a {obs[0]["obs_summary"]}']
         self.agent_executor.agent.nav_experience = None
+        self.agent_executor.agent.token_stats = []
         self.nav_step_count = 0
         
     def _create_make_action_tool(
@@ -510,8 +638,17 @@ class NavAgent(BaseAgent):
             self.agent_executor.agent.history.append(history)
             self.nav_step_count += 1
 
-            if (self.experience_chain is not None
-                    and self.nav_step_count >= self.agent_executor.agent.fold_threshold):
+            should_refresh_experience = (
+                self.experience_chain is not None
+                and self.nav_step_count >= self.agent_executor.agent.fold_threshold
+                and (
+                    not self.agent_executor.agent.nav_experience
+                    or (
+                        self.nav_step_count - self.agent_executor.agent.fold_threshold
+                    ) % max(1, self.agent_executor.agent.fold_interval) == 0
+                )
+            )
+            if should_refresh_experience:
                 traj_history = ""
                 for step_i, h in enumerate(self.agent_executor.agent.history):
                     traj_history += f"[Step {step_i}] {h}\n"
@@ -670,6 +807,7 @@ class NavAgent(BaseAgent):
             self.action_maker,
             self.back_tracer
         ]
+        experience_fold_instruction = ""
 
         if self.config.use_tool_chain:
             prompt = PromptTemplate(
@@ -680,6 +818,7 @@ class NavAgent(BaseAgent):
                     "tool_descriptions": "\n".join(
                         [f"{tool.name}: {tool.description}" for tool in tools]
                     ),
+                    "experience_fold_instruction": experience_fold_instruction,
                 },
             )
         elif self.config.use_single_action:
@@ -692,6 +831,7 @@ class NavAgent(BaseAgent):
                     "tool_descriptions": "\n".join(
                         [f"{tool.name}: {tool.description}" for tool in tools]
                     ),
+                    "experience_fold_instruction": experience_fold_instruction,
                 },
             )
         else:
@@ -703,6 +843,7 @@ class NavAgent(BaseAgent):
                     "tool_descriptions": "\n".join(
                         [f"{tool.name}: {tool.description}" for tool in tools]
                     ),
+                    "experience_fold_instruction": experience_fold_instruction,
                 },
             )
         agent = VLNAgent(
@@ -817,11 +958,21 @@ class NavAgent(BaseAgent):
             self.traj[i]['action_plan'] = output['action_plan']
             # extract agent's thought from llm output
             intermediate_steps = output['intermediate_steps']
+            self.agent_executor.agent._sync_self_fold_from_steps(intermediate_steps)
             self.traj[i]['llm_thought'] = []
             self.traj[i]['llm_observation'] = []
             for action, observation in intermediate_steps:
                 thought = action.log
                 self.traj[i]['llm_thought'].append(thought)
                 self.traj[i]['llm_observation'].append(observation)
+            token_stats = self.agent_executor.agent.token_stats or []
+            self.traj[i]['token_stats'] = token_stats
+            self.traj[i]['prompt_tokens'] = sum(
+                item.get('prompt_tokens', 0) for item in token_stats
+            )
+            self.traj[i]['scratchpad_tokens'] = sum(
+                item.get('scratchpad_tokens', 0) for item in token_stats
+            )
+            self.traj[i]['nav_experience'] = self.agent_executor.agent.nav_experience
 
         return self.traj

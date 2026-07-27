@@ -98,6 +98,8 @@ If not, use the back_tracer tool to move to previous viewpoint on the trajectory
 
 Here are the descriptions of these tools: {tool_descriptions}
 
+{experience_fold_instruction}
+
 ----
 Starting below, you should follow this format:
 
@@ -141,6 +143,8 @@ If no you should continue:
 You should always use the action_maker at the begining of navigation. If you are told to wait in the instruction you should output 'Final Answer: Finished!' to stop.
 
 Here are the descriptions of these tools: {tool_descriptions}
+
+{experience_fold_instruction}
 
 The viewpoint ID is a string of 12 characters, for example '4a153b13a3f6424784cb8e5dabbb3a2c'. You are very strict to the viewpoint ID and will never fabricate nonexistent IDs. 
 
@@ -222,6 +226,8 @@ Show your reasoning in the Thought section.
 Here are the descriptions of these tools:
 {tool_descriptions}
 
+{experience_fold_instruction}
+
 Every viewpoint has a unique viewpoint ID. You are very strict to the viewpoint ID and will never fabricate nonexistent IDs. 
 
 ----
@@ -244,17 +250,16 @@ Instruction: {action_plan}
 Initial Observation: {init_observation}
 Thought: I should start navigation according to the instruction, {agent_scratchpad}"""
 
-EXPERIENCE_FOLD_PROMPT = """You are an expert navigation assistant. Given the navigation instruction, the trajectory history of an indoor navigation agent, summarize the navigation experience so far into a structured memory.
+EXPERIENCE_FOLD_PROMPT = """You are an expert VLN state tracker. Given the navigation instruction and the trajectory history so far, maintain a compact memory that helps choose the next action.
 
-You must extract and organize the following information from the history:
-1. Visited Places: List the viewpoints visited in order, with a brief scene description for each.
-2. Spatial Layout: Describe the spatial connections between visited places (e.g., "the office connects south to a hallway, the hallway ends at a staircase").
-3. Dead Ends / Mistakes: Note any invalid actions, revisited viewpoints, or wrong directions taken.
-4. Instruction Progress: Quote the relevant parts of the instruction and mark which sub-goals have been completed and which remain.
-5. Key Landmarks: List distinctive objects or scene features observed that are relevant to the instruction.
-6. Lesson Learned: Based on the trajectory so far, what should the agent focus on or avoid in the next steps?
+Extract only navigation-critical state:
+1. Current State: current viewpoint, orientation clue, and what is visible now.
+2. Route Progress: instruction sub-goals completed and the next unresolved sub-goal.
+3. Visited / Avoid: visited viewpoint IDs, invalid moves, loops, or directions to avoid.
+4. Useful Cues: landmarks and spatial relations that matter for the next choice.
+5. Next Bias: one short recommendation for the next decision, without naming an ID unless it is visible/navigable.
 
-Be concise but preserve all navigation-critical information. Do NOT fabricate information not present in the history.
+Keep the memory short. Preserve exact viewpoint IDs. Do NOT fabricate information not present in the history.
 
 Navigation Instruction: {instruction}
 
@@ -262,6 +267,18 @@ Trajectory History (from start to current):
 {trajectory_history}
 
 Structured Navigation Experience:"""
+
+SELF_EXPERIENCE_FOLD_INSTRUCTION = """When the scratchpad contains [Self-Fold Output Required], refresh a compact navigation memory before choosing the next action.
+
+Before choosing the next action, output this block exactly once:
+Structured Navigation Experience:
+1. Current State: current viewpoint, orientation clue, and what is visible now.
+2. Route Progress: instruction sub-goals completed and the next unresolved sub-goal.
+3. Visited / Avoid: visited viewpoint IDs, invalid moves, loops, or directions to avoid.
+4. Useful Cues: landmarks and spatial relations that matter for the next choice.
+5. Next Bias: one short recommendation for the next decision, without naming an ID unless it is visible/navigable.
+
+Keep it short, preserve exact viewpoint IDs, and do NOT fabricate information not present in the history. Inside the Structured Navigation Experience block, do not create lines labeled "Action:" or "Action Input:". After this block, continue with Thought, Action, and Action Input in the normal format."""
 
 VLN_GPT35_PROMPT = """As an intelligent embodied agent, you will navigate an indoor environment to reach a target viewpoint based on a given instruction, performing the Vision and Language Navigation (VLN) task. You'll move among static positions within a pre-defined graph, aiming for minimal steps.
 
@@ -276,6 +293,7 @@ Show your reasoning in the Thought section.
 
 Follow the given format and use provided tools.
 {tool_descriptions}
+{experience_fold_instruction}
 Do not fabricate nonexistent viewpoint IDs.
 
 ----

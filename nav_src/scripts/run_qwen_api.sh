@@ -34,6 +34,10 @@ API_BASE="${API_BASE:-${OPENAI_API_BASE:-}}"
 
 TEMPERATURE="${TEMPERATURE:-0.0}"
 ITERS="${ITERS:-10}"
+USE_EXPERIENCE_FOLD="${USE_EXPERIENCE_FOLD:-0}"
+FOLD_MODE="${FOLD_MODE:-external}"
+FOLD_THRESHOLD="${FOLD_THRESHOLD:-3}"
+FOLD_INTERVAL="${FOLD_INTERVAL:-3}"
 
 [[ -n "${KEY}" ]] && export OPENAI_API_KEY="${KEY}"
 [[ -n "${API_BASE}" ]] && export OPENAI_API_BASE="${API_BASE}"
@@ -61,6 +65,7 @@ run_navgpt() {
   [[ -n "${MODEL_NAME}" ]] && CMD+=(--llm_model_name "${MODEL_NAME}")
   [[ -n "${KEY}" ]] && CMD+=(--api_key "${KEY}")
   [[ -n "${API_BASE}" ]] && CMD+=(--api_base "${API_BASE}")
+  [[ "${USE_EXPERIENCE_FOLD}" == "1" ]] && CMD+=(--use_experience_fold --fold_mode "${FOLD_MODE}" --fold_threshold "${FOLD_THRESHOLD}" --fold_interval "${FOLD_INTERVAL}")
   "${CMD[@]}"
 }
 

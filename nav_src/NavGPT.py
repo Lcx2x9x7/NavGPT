@@ -71,6 +71,14 @@ def valid(args, val_envs):
         print(env_name, 'cost time: %.2fs' % (time.time() - start_time))
         # Get the results
         preds = agent.get_results(detailed_output=False)
+        prompt_tokens = sum(v.get('prompt_tokens', 0) for v in agent.results.values())
+        scratchpad_tokens = sum(v.get('scratchpad_tokens', 0) for v in agent.results.values())
+        token_str = (
+            "Token summary: prompt_tokens: %d, scratchpad_tokens: %d"
+            % (prompt_tokens, scratchpad_tokens)
+        )
+        print(token_str)
+        write_to_record_file(token_str + '\n', record_file)
         # Record llm output details
         if args.detailed_output:
             preds_detail = agent.get_results(detailed_output=True)
