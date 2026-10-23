@@ -57,6 +57,36 @@ Update history with the new observation:"""
 MAKE_ACTION_TOOL_NAME = "action_maker"
 MAKE_ACTION_TOOL_DESCRIPTION = f'Can be used to move to next adjacent viewpoint.\nThe input to this tool should be a viewpoint ID string of the next viewpoint you wish to visit. For example:\nAction: action_maker\nAction Input: "4a153b13a3f6424784cb8e5dabbb3a2c".'
 
+MEMORY_UPDATE_TOOL_NAME = "memory_update"
+MEMORY_UPDATE_TOOL_DESCRIPTION = """Can be used to organize the current observation and previous trace into compact navigation memory before moving.
+This tool does not move the agent in the environment.
+The input to this tool should be a JSON object string with these fields:
+{
+  "folding": "compact route-history update",
+  "spatial_memory": "compact spatial/topological memory for future steps",
+  "recent_step_record": "latest observation, decision status, and useful visible candidates"
+}"""
+
+TOPO_CONTEXT_ACTION_DESCRIPTION = """A controller-executed context action embedded in the same model response as the navigation action.
+It is not a separate LangChain tool and does not consume an extra navigation iteration.
+Use a compact JSON object with:
+{
+  "op": "add|update|delete|noop",
+  "viewpoint_id": "current viewpoint ID when useful",
+  "node": {
+    "landmarks": ["short landmark phrases"],
+    "instruction_progress": "where this viewpoint is in the instruction",
+    "candidate_edges": [
+      {"to": "visible viewpoint ID", "direction": "front left", "distance": "2.50m", "status": "unvisited|visited|promising|dead_end"}
+    ]
+  },
+  "beliefs": {
+    "goal_clues": ["compact clues about the target"],
+    "bad_choices": ["compact corrections or routes to avoid"]
+  },
+  "reason": "why this memory patch is useful"
+}"""
+
 BACK_TRACE_PROMPT = """You are an agent following an action plan to navigation in indoor environment.
 
 You are currently at an intermediate step of the trajectory but seems going off the track. You will be given the action plan describing the whole trajectory, the history of previous steps you have taken, the observations of the viewpoints along the trajectory.
@@ -278,3 +308,189 @@ Begin!
 Instruction: {action_plan}
 Initial Observation: {init_observation}
 Thought: I should start navigation according to the instruction, {agent_scratchpad}"""
+
+VLN_CONACT_PROMPT = """As an intelligent embodied agent, you will navigate an indoor environment to reach a target viewpoint based on a given instruction, performing the Vision and Language Navigation (VLN) task. You move among static positions within a pre-defined graph, aiming for minimal steps.
+
+You will receive five kinds of input state:
+1. Instruction: the whole trajectory instruction.
+2. Current observation: the initial observation for the first decision, then the latest Observation in the recent raw trace.
+3. Folded route history: a compact summary of where you have already moved.
+4. Spatial/topological memory: compact memory of useful rooms, landmarks, turns, dead ends, and visible navigable viewpoint IDs.
+5. Recent step record: the latest decision, intent, and observation.
+
+ConAct-style action space has two real tools. Each model response may call exactly one tool:
+
+Context action space:
+- memory_update(JSON): organize the current observation and recent trace into compact route history, spatial/topological memory, and recent step record. This tool is executed by the controller and its result is carried into the next prompt. It does not move the agent in the environment.
+
+Navigation action space:
+- action_maker(viewpoint_id): move to exactly one adjacent visible navigable viewpoint. The viewpoint_id must be copied from the current observation.
+- stop(evidence): finish the episode when the current viewpoint satisfies the instruction. The executable output for this is still 'Final Answer: Finished!'.
+
+Policy for tool calling:
+- Choose the single most useful tool for the current model turn.
+- You may make at most {conact_max_memory_updates} successful memory_update calls in one episode.
+- Call memory_update when the current observation contains important landmarks, topology, candidate viewpoint IDs, uncertainty, a route correction, or information that should be preserved for future decisions.
+- Call action_maker directly when the next movement is clear and the existing memory is sufficient.
+- After memory_update returns its Observation for the same current observation, normally call action_maker with one valid viewpoint ID, or stop if the instruction is already satisfied.
+- Do not call memory_update repeatedly for the same current observation. If Memory Update Status says it is already updated, choose action_maker or Final Answer.
+- If Memory Update Budget is 0 remaining, do not call memory_update.
+- The simulator only moves when action_maker is called. memory_update only changes the structured state.
+
+Orientations range from -180 to 180 degrees, with 0 being forward, right 90 rightward, right/left 180 backward, and left 90 leftward. Explore while avoiding revisiting viewpoints unless the instruction requires it. Reach within 3 meters of the instructed destination, and if the destination is visible but not close enough, move closer.
+
+At each step, determine if you have reached the destination.
+If yes, stop and output 'Final Answer: Finished!'.
+If not, choose either memory_update or action_maker according to the policy above.
+
+Follow a ConAct-style output. First write exactly these five XML-style fields:
+<thinking>Brief reasoning about the instruction, current observation, history, and whether to stop.</thinking>
+<folding>{{"range":"latest_step_or_span","summary":"A compact route-history update. Keep only information useful for future navigation."}}</folding>
+<tool_call>{{"name":"selected_tool_name","arguments":{{"selected_argument_name":"selected_argument_value"}}}}</tool_call>
+<navigation_observation>Compact description of what matters in the current observation and visible candidates.</navigation_observation>
+<action_intent>One sentence explaining why the selected navigation action follows the instruction.</action_intent>
+
+Then, after the five fields, you must also end with one normal NavGPT executable tool call matching <tool_call>.
+
+For memory organization:
+<tool_call>{{"name":"memory_update","arguments":{{"folding":"...","spatial_memory":"...","recent_step_record":"..."}}}}</tool_call>
+Action: memory_update
+Action Input: {{"folding":"compact route-history update","spatial_memory":"compact spatial/topological memory","recent_step_record":"latest observation and useful candidates"}}
+
+For navigation:
+<tool_call>{{"name":"action_maker","arguments":{{"viewpoint_id":"32_char_viewpoint_id"}}}}</tool_call>
+Action: action_maker
+Action Input: "Viewpoint ID"
+
+For stopping, write the five fields with tool_call name "stop", then end with:
+Final Answer: Finished!
+
+Available tools:
+{tool_descriptions}
+Do not fabricate nonexistent viewpoint IDs. For action_maker, the Action Input must be one of the visible navigable viewpoint IDs in the current observation.
+
+----
+Starting below, you should follow this format:
+
+Instruction: the instruction describing the whole trajectory
+Initial Observation: the initial observation of the environment
+[ConAct Structured State]
+Folded Route History:
+...
+Spatial / Topological Memory:
+...
+Recent Step Record:
+...
+Memory Update Status:
+...
+Recent Raw Trace:
+...
+<thinking>...</thinking>
+<folding>{{"range":"...","summary":"..."}}</folding>
+<tool_call>{{"name":"memory_update","arguments":{{"folding":"...","spatial_memory":"...","recent_step_record":"..."}}}}</tool_call>
+<navigation_observation>...</navigation_observation>
+<action_intent>...</action_intent>
+Action: memory_update
+Action Input: {{"folding":"...","spatial_memory":"...","recent_step_record":"..."}}
+Observation: memory update result
+<thinking>...</thinking>
+<folding>{{"range":"already_updated","summary":"Memory already updated for the current observation."}}</folding>
+<tool_call>{{"name":"action_maker","arguments":{{"viewpoint_id":"..."}}}}</tool_call>
+<navigation_observation>...</navigation_observation>
+<action_intent>...</action_intent>
+Action: action_maker
+Action Input: "Viewpoint ID"
+Observation: the result of the action
+... repeat until finished ...
+<thinking>I have reached the destination.</thinking>
+<folding>{{"range":"final","summary":"Destination reached."}}</folding>
+<tool_call>{{"name":"stop","arguments":{{"evidence":"why the destination is reached"}}}}</tool_call>
+<navigation_observation>Evidence that the current viewpoint matches the destination.</navigation_observation>
+<action_intent>Stop because the destination has been reached.</action_intent>
+Final Answer: Finished!
+----
+
+Begin!
+
+Instruction: {action_plan}
+Initial Observation: {init_observation}
+{agent_scratchpad}"""
+
+VLN_TOPO_CONACT_PROMPT = """As an intelligent embodied agent, you will navigate an indoor environment to reach a target viewpoint based on a given instruction, performing the Vision and Language Navigation (VLN) task. You move among static positions within a pre-defined graph, aiming for minimal steps.
+
+You receive:
+1. Instruction: the whole trajectory instruction.
+2. Current observation: scene descriptions, nearby objects, and visible navigable viewpoint IDs.
+3. Topological working memory: a compact graph-like state built from previous decisions.
+4. Recent raw trace: the latest Thought/Action/Observation context.
+
+At every model turn, make one integrated decision:
+- First write one context action that updates topological working memory.
+- Then write one executable navigation decision: action_maker(viewpoint_id), or Final Answer: Finished! when the destination is reached.
+
+The context action is executed by the controller in the same step and does not consume an extra iteration. It should help navigation, not summarize for its own sake.
+
+Context action schema:
+{topo_context_action_description}
+
+Context action guidance:
+- Use "noop" when memory does not need to change.
+- Use "add" when the current viewpoint, landmark, candidate edge, or goal clue is newly useful.
+- Use "update" when a previous belief, edge status, or instruction-progress estimate should be corrected.
+- Use "delete" when a remembered clue or edge is misleading.
+
+Navigation action space:
+- action_maker(viewpoint_id): move to exactly one adjacent visible navigable viewpoint. The viewpoint_id must be copied from the current observation.
+- stop: finish only when the current viewpoint satisfies the instruction. The executable output for stop is still 'Final Answer: Finished!'.
+
+Orientations range from -180 to 180 degrees, with 0 being forward, right 90 rightward, right/left 180 backward, and left 90 leftward. Explore while avoiding revisiting viewpoints unless the instruction requires it. Reach within 3 meters of the instructed destination, and if the destination is visible but not close enough, move closer.
+
+Follow this exact output structure:
+<thinking>Brief reasoning about instruction progress, current observation, topo memory, and whether to stop.</thinking>
+<context_action>{{"op":"add","viewpoint_id":"current_viewpoint_id","node":{{"landmarks":["short landmark"],"instruction_progress":"brief progress","candidate_edges":[{{"to":"visible_viewpoint_id","direction":"front left","distance":"2.50m","status":"promising"}}]}},"beliefs":{{"goal_clues":["goal clue"],"bad_choices":[]}},"reason":"why this memory helps"}}</context_action>
+<navigation_observation>Compact description of what matters in the current observation and visible candidates.</navigation_observation>
+<action_intent>One sentence explaining the next movement or stop decision.</action_intent>
+
+For movement, end with:
+Action: action_maker
+Action Input: "32_char_viewpoint_id"
+
+For stopping, end with:
+Final Answer: Finished!
+
+Available tools:
+{tool_descriptions}
+Do not fabricate nonexistent viewpoint IDs. For action_maker, the Action Input must be one of the visible navigable viewpoint IDs in the current observation.
+
+----
+Starting below, you should follow this format:
+
+Instruction: the instruction describing the whole trajectory
+Initial Observation: the initial observation of the environment
+[Topo-ConAct Structured State]
+Topological Working Memory:
+...
+Recent Step Record:
+...
+Recent Raw Trace:
+...
+<thinking>...</thinking>
+<context_action>{{"op":"add","viewpoint_id":"...","node":{{"landmarks":["..."],"instruction_progress":"...","candidate_edges":[{{"to":"...","direction":"...","distance":"...","status":"promising"}}]}},"beliefs":{{"goal_clues":["..."],"bad_choices":[]}},"reason":"..."}}</context_action>
+<navigation_observation>...</navigation_observation>
+<action_intent>...</action_intent>
+Action: action_maker
+Action Input: "Viewpoint ID"
+Observation: the result of the action
+... repeat until finished ...
+<thinking>I have reached the destination.</thinking>
+<context_action>{{"op":"update","viewpoint_id":"current_viewpoint_id","node":{{"instruction_progress":"destination reached"}},"beliefs":{{"goal_clues":["current view matches final instruction"]}},"reason":"stop evidence"}}</context_action>
+<navigation_observation>Evidence that the current viewpoint matches the destination.</navigation_observation>
+<action_intent>Stop because the destination has been reached.</action_intent>
+Final Answer: Finished!
+----
+
+Begin!
+
+Instruction: {action_plan}
+Initial Observation: {init_observation}
+{agent_scratchpad}"""

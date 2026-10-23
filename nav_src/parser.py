@@ -26,7 +26,7 @@ def parse_args():
 
     # Agent
     parser.add_argument('--temperature', type=float, default=0.0, help='temperature for llm')
-    parser.add_argument('--llm_model_name', type=str, default='qwen3.5-plus', help='llm model name')
+    parser.add_argument('--llm_model_name', type=str, default='deepseek-v4-pro', help='llm model name')
     parser.add_argument(
         '--api_key', type=str, default='',
         help='OpenAI-compatible API key; empty uses OPENAI_COMPAT_API_KEY in parser.py or env',
@@ -34,6 +34,14 @@ def parse_args():
     parser.add_argument(
         '--api_base', type=str, default='',
         help='OpenAI-compatible base URL (must end with /v1); empty uses code constant or env',
+    )
+    parser.add_argument(
+        '--disable_thinking', action='store_true', default=False,
+        help='send enable_thinking=false for hybrid thinking models',
+    )
+    parser.add_argument(
+        '--api_user_agent', type=str, default='',
+        help='optional HTTP User-Agent for OpenAI-compatible gateways',
     )
     # parser.add_argument('--llm_model_name', type=str, default='gpt-4', help='llm model name')
     # parser.add_argument('--llm_model_name', type=str, default='LlaMA-2-13b', help='llm model name')
@@ -60,6 +68,18 @@ def parse_args():
     parser.add_argument('--use_tool_chain', action='store_true', default=False)
     parser.add_argument('--use_navigable', action='store_true', default=False)
     parser.add_argument('--use_single_action', action='store_true', default=True)
+    parser.add_argument(
+        '--use_conact', action='store_true', default=False,
+        help='use ConAct-style structured state and five-part output in the single-action agent',
+    )
+    parser.add_argument(
+        '--use_topo_conact', action='store_true', default=False,
+        help='use one-call Topo-ConAct: embedded topo memory patch plus one navigation action per LLM turn',
+    )
+    parser.add_argument(
+        '--conact_max_memory_updates', type=int, default=4,
+        help='maximum successful memory_update calls per episode when --use_conact is enabled',
+    )
 
     parser.add_argument('--detailed_output', action='store_true', default=True)
 
@@ -107,8 +127,11 @@ def postprocess_args(args):
     base = _nv(args.api_base) or _nv(OPENAI_COMPAT_API_BASE)
     if not base:
         base = _nv(os.environ.get('OPENAI_API_BASE'))
+    user_agent = _nv(args.api_user_agent) or _nv(
+        os.environ.get('OPENAI_API_USER_AGENT')
+    )
     args.api_key = key
     args.api_base = base
+    args.api_user_agent = user_agent
 
     return args
-

@@ -29,6 +29,9 @@ class BaseAgent(object):
                 output[-1]['llm_output'] = v['llm_output']
                 output[-1]['llm_thought'] = v['llm_thought']
                 output[-1]['llm_observation'] = v['llm_observation']
+                for key in ('conact_state', 'conact_records'):
+                    if key in v:
+                        output[-1][key] = v[key]
         return output
 
     def rollout(self, **args):

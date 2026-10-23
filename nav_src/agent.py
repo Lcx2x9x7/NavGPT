@@ -2,6 +2,8 @@
 import copy
 import json
 import os
+import openai
+import requests
 import yaml
 import re
 import warnings
@@ -36,16 +38,23 @@ from prompt.planner_prompt import (
     BACK_TRACE_PROMPT,
     MAKE_ACTION_TOOL_NAME,
     MAKE_ACTION_TOOL_DESCRIPTION,
+    MEMORY_UPDATE_TOOL_NAME,
+    MEMORY_UPDATE_TOOL_DESCRIPTION,
+    TOPO_CONTEXT_ACTION_DESCRIPTION,
     BACK_TRACE_TOOL_NAME,
     BACK_TRACE_TOOL_DESCRIPTION,
     VLN_ORCHESTRATOR_PROMPT,
     VLN_GPT4_PROMPT,
     VLN_GPT35_PROMPT,
+    VLN_CONACT_PROMPT,
+    VLN_TOPO_CONACT_PROMPT,
 )
 
 FINAL_ANSWER_ACTION = "Final Answer:"
 EXCEPTION_TOOL_NAME = "_Exception"
 MAX_SCRATCHPAD_LENGTH = 7000
+CONACT_RAW_TRACE_LENGTH = 3500
+CONACT_MAX_MEMORY_LINES = 8
 
 MISSING_ACTION_AFTER_THOUGHT_ERROR_MESSAGE = (
     "Invalid Format: Missing 'Action:' after 'Thought:"
@@ -58,6 +67,91 @@ FINAL_ANSWER_AND_PARSABLE_ACTION_ERROR_MESSAGE = (
 )
 
 
+def _extract_xml_block(text: str, tag: str) -> str:
+    pattern = rf"<{tag}\s*>(.*?)</{tag}>"
+    match = re.search(pattern, text or "", re.DOTALL | re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    return ""
+
+
+def _strip_code_fence(text: str) -> str:
+    text = (text or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s*```$", "", text)
+    return text.strip()
+
+
+def _load_json_or_text(text: str) -> Union[Dict[str, Any], List[Any], str]:
+    text = _strip_code_fence(text)
+    if not text:
+        return ""
+    value: Union[Dict[str, Any], List[Any], str] = text
+    for _ in range(2):
+        if not isinstance(value, str):
+            return value
+        candidate = _strip_code_fence(value)
+        try:
+            value = json.loads(candidate)
+        except json.JSONDecodeError:
+            return candidate
+    return value
+
+
+def _json_or_text_to_str(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    return json.dumps(value, ensure_ascii=True)
+
+
+def _append_compact_line(existing: str, update: str, max_lines: int = CONACT_MAX_MEMORY_LINES) -> str:
+    update = (update or "").strip()
+    if not update or update.lower() in {"none", "n/a", "null"}:
+        return existing
+    lines = [
+        line.strip().lstrip("- ").strip()
+        for line in (existing or "").splitlines()
+        if line.strip() and line.strip().lower() != "none yet."
+    ]
+    lines.append(update.lstrip("- ").strip())
+    deduped = []
+    for line in lines:
+        if not deduped or deduped[-1] != line:
+            deduped.append(line)
+    return "\n".join(f"- {line}" for line in deduped[-max_lines:])
+
+
+def _as_list(value: Any) -> List[Any]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, list):
+        return value
+    return [value]
+
+
+def _merge_unique(existing: Any, update: Any, max_items: Optional[int] = None) -> List[Any]:
+    merged: List[Any] = []
+    for item in _as_list(existing) + _as_list(update):
+        if item in (None, "", [], {}):
+            continue
+        if item not in merged:
+            merged.append(item)
+    if max_items is not None:
+        return merged[-max_items:]
+    return merged
+
+
+def _extract_topo_context_action(text: str) -> Union[Dict[str, Any], str]:
+    raw = _extract_xml_block(text, "context_action")
+    parsed = _load_json_or_text(raw)
+    if isinstance(parsed, dict):
+        return parsed
+    return raw or ""
+
+
 class NavGPTOutputParser(AgentOutputParser):
     """MRKL Output parser for the chat agent."""
 
@@ -66,9 +160,7 @@ class NavGPTOutputParser(AgentOutputParser):
 
     def parse(self, text: str) -> Union[AgentAction, AgentFinish]:
         includes_answer = FINAL_ANSWER_ACTION in text
-        regex = (
-            r"Action\s*\d*\s*:[\s]*(.*?)[\s]*Action\s*\d*\s*Input\s*\d*\s*:[\s]*\"?([a-fA-F0-9]{32})\"?"
-        )
+        regex = r"Action\s*\d*\s*:[\s]*(.*?)\s*Action\s*\d*\s*Input\s*\d*\s*:[\s]*(.*)"
         action_match = re.search(regex, text, re.DOTALL)
         if action_match:
             if includes_answer:
@@ -76,11 +168,30 @@ class NavGPTOutputParser(AgentOutputParser):
                     f"{FINAL_ANSWER_AND_PARSABLE_ACTION_ERROR_MESSAGE}: {text}"
                 )
             action = action_match.group(1).strip()
-            action_input = action_match.group(2)
-            tool_input = action_input.strip(" ")
-            # ensure if its a well formed SQL query we don't remove any trailing " chars
-            if tool_input.startswith("SELECT ") is False:
-                tool_input = tool_input.strip('"')
+            action_input = action_match.group(2).strip()
+            if action == MAKE_ACTION_TOOL_NAME:
+                viewpoint_match = re.search(r"[a-fA-F0-9]{32}", action_input)
+                if not viewpoint_match:
+                    raise OutputParserException(
+                        f"Could not parse action_maker viewpoint ID: `{text}`",
+                        observation=(
+                            "Invalid Format: action_maker requires a 32-character "
+                            "viewpoint ID in Action Input."
+                        ),
+                        llm_output=text,
+                        send_to_llm=True,
+                    )
+                tool_input = viewpoint_match.group(0)
+                topo_context_action = _extract_topo_context_action(text)
+                if topo_context_action:
+                    tool_input = json.dumps({
+                        "viewpoint_id": tool_input,
+                        "context_action": topo_context_action,
+                    }, ensure_ascii=True)
+            else:
+                tool_input = action_input.strip(" ").strip("'")
+                if tool_input.startswith("SELECT ") is False:
+                    tool_input = tool_input.strip('"')
 
             return AgentAction(action, tool_input, text)
 
@@ -115,11 +226,386 @@ class NavGPTOutputParser(AgentOutputParser):
 class VLNAgent(ZeroShotAgent):
 
     history: Optional[List[str]] = None 
+    use_conact: bool = False
+    folded_route_history: str = ""
+    spatial_memory: str = ""
+    recent_step_record: str = ""
+    conact_records: Optional[List[Dict[str, Any]]] = None
+    conact_synced_steps: int = 0
+    conact_memory_ready: bool = False
+    conact_memory_updates: int = 0
+    conact_max_memory_updates: int = 4
+    use_topo_conact: bool = False
+    topo_memory: Optional[Dict[str, Any]] = None
+    topo_context_records: Optional[List[Dict[str, Any]]] = None
+
+    def reset_conact_state(self) -> None:
+        self.folded_route_history = ""
+        self.spatial_memory = ""
+        self.recent_step_record = ""
+        self.conact_records = []
+        self.conact_synced_steps = 0
+        self.conact_memory_ready = False
+        self.conact_memory_updates = 0
+
+    def reset_topo_conact_state(self) -> None:
+        self.reset_conact_state()
+        self.topo_memory = {
+            "route_history": [],
+            "nodes": {},
+            "beliefs": {
+                "goal_clues": [],
+                "bad_choices": [],
+            },
+        }
+        self.topo_context_records = []
+
+    def _ensure_topo_memory(self) -> Dict[str, Any]:
+        if not isinstance(self.topo_memory, dict):
+            self.reset_topo_conact_state()
+        assert isinstance(self.topo_memory, dict)
+        self.topo_memory.setdefault("route_history", [])
+        self.topo_memory.setdefault("nodes", {})
+        self.topo_memory.setdefault("beliefs", {})
+        self.topo_memory["beliefs"].setdefault("goal_clues", [])
+        self.topo_memory["beliefs"].setdefault("bad_choices", [])
+        return self.topo_memory
+
+    def _format_topo_conact_state(self, raw_trace: str) -> str:
+        topo_memory = self._ensure_topo_memory()
+        recent_record = self.recent_step_record or "None yet."
+        raw_trace = raw_trace or "No previous raw trace yet."
+        return (
+            "\n[Topo-ConAct Structured State]\n"
+            "Topological Working Memory:\n"
+            f"{json.dumps(topo_memory, ensure_ascii=True, indent=2)}\n\n"
+            "Recent Step Record:\n"
+            f"{recent_record}\n\n"
+            "Recent Raw Trace:\n"
+            f"{raw_trace}\n"
+        )
+
+    def apply_topo_context_action(
+        self,
+        context_action: Union[Dict[str, Any], str],
+        current_viewpoint: str = "",
+        visible_candidates: Optional[Sequence[str]] = None,
+        source: str = "model_output",
+    ) -> None:
+        topo_memory = self._ensure_topo_memory()
+        parsed = context_action
+        if not isinstance(parsed, dict):
+            parsed = _load_json_or_text(str(context_action or ""))
+        if not isinstance(parsed, dict):
+            parsed = {"op": "noop", "raw": str(context_action or "")}
+
+        op = str(parsed.get("op") or "noop").strip().lower()
+        if op not in {"add", "update", "delete", "noop"}:
+            op = "noop"
+
+        nodes = topo_memory.setdefault("nodes", {})
+        beliefs = topo_memory.setdefault("beliefs", {})
+        beliefs.setdefault("goal_clues", [])
+        beliefs.setdefault("bad_choices", [])
+
+        record: Dict[str, Any] = {
+            "record_type": "topo_context_action",
+            "source": source,
+            "op": op,
+            "current_viewpoint": current_viewpoint,
+            "visible_candidates": list(visible_candidates or []),
+            "parsed_input": parsed,
+        }
+
+        if op == "delete":
+            for node_id in _as_list(
+                parsed.get("node_ids") or parsed.get("viewpoint_ids") or parsed.get("viewpoint_id")
+            ):
+                if isinstance(node_id, str) and node_id in nodes:
+                    nodes.pop(node_id, None)
+            belief_patch = parsed.get("beliefs") or {}
+            if isinstance(belief_patch, dict):
+                for key in ("goal_clues", "bad_choices"):
+                    remove_items = set(_as_list(belief_patch.get(key)))
+                    beliefs[key] = [item for item in beliefs.get(key, []) if item not in remove_items]
+        elif op in {"add", "update"}:
+            node_patch = parsed.get("node") or parsed.get("node_patch") or {}
+            if not isinstance(node_patch, dict):
+                node_patch = {}
+            viewpoint_id = (
+                parsed.get("viewpoint_id")
+                or node_patch.get("viewpoint_id")
+                or current_viewpoint
+            )
+            if viewpoint_id:
+                node = nodes.setdefault(str(viewpoint_id), {})
+                node["visited"] = bool(node.get("visited") or viewpoint_id == current_viewpoint)
+                for key in ("landmarks", "objects", "room_clues"):
+                    if key in parsed or key in node_patch:
+                        node[key] = _merge_unique(
+                            node.get(key, []),
+                            parsed.get(key) or node_patch.get(key),
+                            max_items=8,
+                        )
+                if parsed.get("instruction_progress") or node_patch.get("instruction_progress"):
+                    node["instruction_progress"] = (
+                        parsed.get("instruction_progress")
+                        or node_patch.get("instruction_progress")
+                    )
+                if parsed.get("status") or node_patch.get("status"):
+                    node["status"] = parsed.get("status") or node_patch.get("status")
+
+                existing_edges = node.get("candidate_edges", [])
+                if not isinstance(existing_edges, list):
+                    existing_edges = []
+                by_target = {
+                    edge.get("to"): dict(edge)
+                    for edge in existing_edges
+                    if isinstance(edge, dict) and edge.get("to")
+                }
+                edge_updates = (
+                    parsed.get("candidate_edges")
+                    or node_patch.get("candidate_edges")
+                    or parsed.get("edges")
+                    or node_patch.get("edges")
+                )
+                for edge in _as_list(edge_updates):
+                    if isinstance(edge, dict):
+                        target = edge.get("to") or edge.get("viewpoint_id") or edge.get("target")
+                        if not target:
+                            continue
+                        merged_edge = by_target.get(target, {})
+                        merged_edge.update(edge)
+                        merged_edge["to"] = target
+                        by_target[target] = merged_edge
+                    elif edge:
+                        by_target[str(edge)] = {"to": str(edge)}
+                node["candidate_edges"] = list(by_target.values())[-12:]
+
+                reason = parsed.get("reason")
+                if reason:
+                    node["notes"] = _merge_unique(node.get("notes", []), reason, max_items=6)
+
+            belief_patch = parsed.get("beliefs") or {}
+            if isinstance(belief_patch, dict):
+                for key in ("goal_clues", "bad_choices"):
+                    beliefs[key] = _merge_unique(
+                        beliefs.get(key, []),
+                        belief_patch.get(key),
+                        max_items=10,
+                    )
+
+        if op != "noop":
+            self.conact_memory_updates += 1
+        if self.topo_context_records is None:
+            self.topo_context_records = []
+        self.topo_context_records.append(record)
+        if self.conact_records is None:
+            self.conact_records = []
+        self.conact_records.append(record)
+
+    def record_topo_navigation(
+        self,
+        previous_viewpoint: str,
+        next_viewpoint: str,
+        turned_angle: str,
+    ) -> None:
+        topo_memory = self._ensure_topo_memory()
+        route_history = topo_memory.setdefault("route_history", [])
+        if previous_viewpoint and (not route_history or route_history[-1] != previous_viewpoint):
+            route_history.append(previous_viewpoint)
+        if next_viewpoint and (not route_history or route_history[-1] != next_viewpoint):
+            route_history.append(next_viewpoint)
+
+        nodes = topo_memory.setdefault("nodes", {})
+        if previous_viewpoint:
+            prev_node = nodes.setdefault(previous_viewpoint, {})
+            prev_node["visited"] = True
+            edges = prev_node.get("candidate_edges", [])
+            if isinstance(edges, list):
+                for edge in edges:
+                    if isinstance(edge, dict) and edge.get("to") == next_viewpoint:
+                        edge["status"] = "visited"
+        if next_viewpoint:
+            next_node = nodes.setdefault(next_viewpoint, {})
+            next_node["visited"] = True
+
+        self.recent_step_record = (
+            f"Moved from {previous_viewpoint} to {next_viewpoint}. "
+            f"Simulator action: {turned_angle}"
+        )
+
+    def _format_conact_state(self, raw_trace: str) -> str:
+        route_history = self.folded_route_history or "None yet."
+        spatial_memory = self.spatial_memory or "None yet."
+        recent_record = self.recent_step_record or "None yet."
+        memory_status = (
+            "updated for the current observation"
+            if self.conact_memory_ready
+            else "not updated for the current observation"
+        )
+        memory_remaining = max(
+            self.conact_max_memory_updates - self.conact_memory_updates, 0
+        )
+        raw_trace = raw_trace or "No previous raw trace yet."
+        return (
+            "\n[ConAct Structured State]\n"
+            "Folded Route History:\n"
+            f"{route_history}\n\n"
+            "Spatial / Topological Memory:\n"
+            f"{spatial_memory}\n\n"
+            "Recent Step Record:\n"
+            f"{recent_record}\n\n"
+            "Memory Update Status:\n"
+            f"{memory_status}\n\n"
+            "Memory Update Budget:\n"
+            f"{memory_remaining} remaining in this episode\n\n"
+            "Recent Raw Trace:\n"
+            f"{raw_trace}\n"
+        )
+
+    def _update_conact_state_from_output(
+        self, step_idx: int, action: AgentAction, observation: str
+    ) -> None:
+        log = action.log or ""
+        thinking = _extract_xml_block(log, "thinking")
+        context_action = _extract_topo_context_action(log)
+        folding_raw = _extract_xml_block(log, "folding")
+        tool_call_raw = _extract_xml_block(log, "tool_call")
+        nav_observation = _extract_xml_block(log, "navigation_observation")
+        action_intent = _extract_xml_block(log, "action_intent")
+
+        if self.use_topo_conact:
+            recent_bits = [
+                f"Step {step_idx + 1}",
+                f"Executed: {action.tool}({action.tool_input})",
+            ]
+            if action_intent:
+                recent_bits.append(f"Intent: {action_intent}")
+            if nav_observation:
+                recent_bits.append(f"LLM observation: {nav_observation}")
+            self.recent_step_record = "\n".join(recent_bits)
+            if self.conact_records is None:
+                self.conact_records = []
+            self.conact_records.append({
+                "record_type": "topo_navigation_action",
+                "step": step_idx + 1,
+                "executed_tool": action.tool,
+                "executed_input": action.tool_input,
+                "thinking": thinking,
+                "context_action": context_action,
+                "navigation_observation": nav_observation,
+                "action_intent": action_intent,
+                "environment_observation": observation,
+            })
+            return
+
+        folding = _load_json_or_text(folding_raw)
+        tool_call = _load_json_or_text(tool_call_raw)
+
+        if action.tool != MAKE_ACTION_TOOL_NAME:
+            folding_summary = ""
+            if isinstance(folding, dict):
+                folding_summary = _json_or_text_to_str(
+                    folding.get("summary") or folding.get("route_history")
+                )
+            elif isinstance(folding, str):
+                folding_summary = folding
+            self.folded_route_history = _append_compact_line(
+                self.folded_route_history, folding_summary
+            )
+
+            memory_text = ""
+            if isinstance(tool_call, dict):
+                context_action = tool_call.get("context_action")
+                if context_action is None and str(tool_call.get("name", "")).startswith("memory_"):
+                    context_action = tool_call
+                if isinstance(context_action, dict):
+                    arguments = context_action.get("arguments") or {}
+                    if isinstance(arguments, dict):
+                        memory_text = _json_or_text_to_str(
+                            arguments.get("spatial_memory")
+                            or arguments.get("memory")
+                            or arguments.get("memory_patch")
+                            or arguments.get("patch")
+                        )
+            if memory_text:
+                self.spatial_memory = memory_text
+
+        recent_bits = [
+            f"Step {step_idx + 1}",
+            f"Executed: {action.tool}({action.tool_input})",
+        ]
+        if action_intent:
+            recent_bits.append(f"Intent: {action_intent}")
+        if nav_observation:
+            recent_bits.append(f"LLM observation: {nav_observation}")
+        self.recent_step_record = "\n".join(recent_bits)
+
+        if self.conact_records is None:
+            self.conact_records = []
+        self.conact_records.append({
+            "record_type": "navigation_action",
+            "step": step_idx + 1,
+            "executed_tool": action.tool,
+            "executed_input": action.tool_input,
+            "thinking": thinking,
+            "folding": folding,
+            "tool_call": tool_call,
+            "navigation_observation": nav_observation,
+            "action_intent": action_intent,
+            "environment_observation": observation,
+        })
+
+    def _sync_conact_state(
+        self, intermediate_steps: List[Tuple[AgentAction, str]]
+    ) -> None:
+        if not (self.use_conact or self.use_topo_conact):
+            return
+        if self.conact_records is None:
+            self.conact_records = []
+        for idx in range(self.conact_synced_steps, len(intermediate_steps)):
+            action, observation = intermediate_steps[idx]
+            if action.tool == MEMORY_UPDATE_TOOL_NAME:
+                continue
+            if action.tool == EXCEPTION_TOOL_NAME:
+                self.conact_records.append({
+                    "record_type": "parser_error",
+                    "step": idx + 1,
+                    "tool": action.tool,
+                    "tool_input": action.tool_input,
+                    "observation": observation,
+                })
+                continue
+            self._update_conact_state_from_output(idx, action, observation)
+        self.conact_synced_steps = len(intermediate_steps)
+
+    def get_conact_state(self) -> Dict[str, Any]:
+        if self.use_topo_conact:
+            return {
+                "mode": "topo_conact",
+                "topo_memory": self._ensure_topo_memory(),
+                "recent_step_record": self.recent_step_record,
+                "context_updates": self.conact_memory_updates,
+                "topo_context_records": self.topo_context_records or [],
+            }
+        return {
+            "mode": "conact",
+            "folded_route_history": self.folded_route_history,
+            "spatial_memory": self.spatial_memory,
+            "recent_step_record": self.recent_step_record,
+            "memory_updates": self.conact_memory_updates,
+            "max_memory_updates": self.conact_max_memory_updates,
+            "memory_updates_remaining": max(
+                self.conact_max_memory_updates - self.conact_memory_updates, 0
+            ),
+        }
 
     def _construct_scratchpad(
         self, intermediate_steps: List[Tuple[AgentAction, str]]
     ) -> Union[str, List[BaseMessage]]:
         """Construct the scratchpad that lets the agent continue its thought process."""
+        self._sync_conact_state(intermediate_steps)
         thoughts = ""
         nav_step = 1
         for i, (action, observation) in enumerate(intermediate_steps):
@@ -129,13 +615,19 @@ class VLNAgent(ZeroShotAgent):
             else:
                 thoughts += f"\n{self.observation_prefix}{self.history[nav_step]}\n{self.llm_prefix}"
                 nav_step += 1
+        if self.use_topo_conact:
+            return self._format_topo_conact_state(thoughts[-CONACT_RAW_TRACE_LENGTH:])
+        if self.use_conact:
+            return self._format_conact_state(thoughts[-CONACT_RAW_TRACE_LENGTH:])
         return thoughts
 
     def get_full_inputs(
         self, intermediate_steps: List[Tuple[AgentAction, str]], **kwargs: Any
     ) -> Dict[str, Any]:
         """Create the full inputs for the LLMChain from intermediate steps."""
-        thoughts = self._construct_scratchpad(intermediate_steps)[-MAX_SCRATCHPAD_LENGTH:]
+        thoughts = self._construct_scratchpad(intermediate_steps)
+        if not (self.use_conact or self.use_topo_conact):
+            thoughts = thoughts[-MAX_SCRATCHPAD_LENGTH:]
         new_inputs = {"agent_scratchpad": thoughts, "stop": self._stop}
         if len(intermediate_steps) == 0:
             full_inputs = {**kwargs, **new_inputs}
@@ -178,11 +670,23 @@ class NavAgent(BaseAgent):
             _base = getattr(config, "api_base", None) or os.environ.get(
                 "OPENAI_API_BASE"
             )
+            _user_agent = getattr(config, "api_user_agent", None) or os.environ.get(
+                "OPENAI_API_USER_AGENT"
+            )
+            if _user_agent:
+                _session = requests.Session()
+                _session.headers.update({
+                    "Accept": "application/json",
+                    "User-Agent": _user_agent,
+                })
+                openai.requestssession = _session
             _kw = {
                 "temperature": config.temperature,
                 "model_name": config.llm_model_name,
                 "max_retries": 100,
             }
+            if getattr(config, "disable_thinking", False):
+                _kw["model_kwargs"] = {"enable_thinking": False}
             if _key:
                 _kw["openai_api_key"] = _key
             if _base:
@@ -350,6 +854,118 @@ class NavAgent(BaseAgent):
         } for ob in obs]
         # Record the history of actions taken
         self.agent_executor.agent.history = [f'Navigation start, no actions taken yet.\nCurrent viewpoint "{obs[0]["viewpoint"]}": Scene from the viewpoint is a {obs[0]["obs_summary"]}']
+        if getattr(self.config, "use_topo_conact", False):
+            self.agent_executor.agent.reset_topo_conact_state()
+        elif getattr(self.config, "use_conact", False):
+            self.agent_executor.agent.reset_conact_state()
+
+    def _create_memory_update_tool(
+            self,
+            llm: BaseLanguageModel,
+    ) -> Tool:
+        """Create a tool that updates ConAct structured memory without moving."""
+
+        def _memory_update(*args, **kwargs) -> str:
+            raw_input = args[0] if args else kwargs.get("tool_input", "")
+            parsed_input = _load_json_or_text(raw_input)
+            agent = self.agent_executor.agent
+
+            if agent.conact_memory_ready:
+                if agent.conact_records is None:
+                    agent.conact_records = []
+                agent.conact_records.append({
+                    "record_type": "context_action_rejected",
+                    "step": len(agent.conact_records) + 1,
+                    "tool": MEMORY_UPDATE_TOOL_NAME,
+                    "reason": "current_observation_already_updated",
+                    "raw_input": raw_input,
+                    "parsed_input": parsed_input,
+                })
+                return (
+                    "Memory update skipped: memory is already updated for the "
+                    "current observation. Choose action_maker with a valid visible "
+                    "viewpoint ID, or Final Answer if the destination is reached."
+                )
+
+            if agent.conact_memory_updates >= agent.conact_max_memory_updates:
+                if agent.conact_records is None:
+                    agent.conact_records = []
+                agent.conact_records.append({
+                    "record_type": "context_action_rejected",
+                    "step": len(agent.conact_records) + 1,
+                    "tool": MEMORY_UPDATE_TOOL_NAME,
+                    "reason": "memory_budget_exhausted",
+                    "raw_input": raw_input,
+                    "parsed_input": parsed_input,
+                })
+                return (
+                    "Memory update skipped: the memory_update budget for this "
+                    "episode is exhausted. Choose action_maker with a valid visible "
+                    "viewpoint ID, or Final Answer if the destination is reached."
+                )
+
+            folding_update = ""
+            spatial_memory = ""
+            recent_step_record = ""
+
+            if isinstance(parsed_input, dict):
+                folding_update = _json_or_text_to_str(
+                    parsed_input.get("folding")
+                    or parsed_input.get("folded_route_history")
+                    or parsed_input.get("route_history")
+                    or parsed_input.get("summary")
+                )
+                spatial_memory = _json_or_text_to_str(
+                    parsed_input.get("spatial_memory")
+                    or parsed_input.get("memory")
+                    or parsed_input.get("memory_patch")
+                )
+                recent_step_record = _json_or_text_to_str(
+                    parsed_input.get("recent_step_record")
+                    or parsed_input.get("recent_record")
+                    or parsed_input.get("navigation_observation")
+                )
+            elif isinstance(parsed_input, str):
+                spatial_memory = parsed_input
+
+            agent.folded_route_history = _append_compact_line(
+                agent.folded_route_history, folding_update
+            )
+            if spatial_memory:
+                agent.spatial_memory = spatial_memory
+            if recent_step_record:
+                agent.recent_step_record = recent_step_record
+            agent.conact_memory_ready = True
+            agent.conact_memory_updates += 1
+
+            if agent.conact_records is None:
+                agent.conact_records = []
+            agent.conact_records.append({
+                "record_type": "context_action",
+                "step": len(agent.conact_records) + 1,
+                "tool": MEMORY_UPDATE_TOOL_NAME,
+                "raw_input": raw_input,
+                "parsed_input": parsed_input,
+                "folding_update": folding_update,
+                "spatial_memory": agent.spatial_memory,
+                "recent_step_record": agent.recent_step_record,
+            })
+
+            return (
+                "Memory updated.\n"
+                "Folded Route History:\n"
+                f"{agent.folded_route_history or 'None yet.'}\n\n"
+                "Spatial / Topological Memory:\n"
+                f"{agent.spatial_memory or 'None yet.'}\n\n"
+                "Recent Step Record:\n"
+                f"{agent.recent_step_record or 'None yet.'}"
+            )
+
+        return Tool(
+            name=MEMORY_UPDATE_TOOL_NAME,
+            func=_memory_update,
+            description=MEMORY_UPDATE_TOOL_DESCRIPTION,
+        )
 
     def _create_make_action_tool(
             self,
@@ -387,6 +1003,7 @@ class NavAgent(BaseAgent):
             objects = cur_obs['objects']
             orientation = f'\nheading: {heading:.2f}, elevation: {elevation:.2f}'
             navigable = cur_obs['candidate']
+            candidate_ids = list(navigable.keys())
             if self.config.use_relative_angle:
                 feature = self.modify_heading_angles(heading, feature, navigable, objects)
             if self.config.use_navigable:
@@ -405,7 +1022,26 @@ class NavAgent(BaseAgent):
                 # Parse LLM output, action is the next viewpoint ID
                 thought, action = self.parse_action(LLM_action_output)
             else:
-                action = args[0].strip(" ").strip('"').strip("'")
+                raw_action_input = args[0] if args else kwargs.get("tool_input", "")
+                parsed_action_input = _load_json_or_text(str(raw_action_input))
+                topo_context_action = None
+                if isinstance(parsed_action_input, dict):
+                    topo_context_action = parsed_action_input.get("context_action")
+                    action = _json_or_text_to_str(
+                        parsed_action_input.get("viewpoint_id")
+                        or parsed_action_input.get("viewpoint")
+                        or parsed_action_input.get("target")
+                    )
+                else:
+                    action = str(raw_action_input)
+                action = action.strip(" ").strip('"').strip("'")
+                if getattr(self.config, "use_topo_conact", False) and topo_context_action is not None:
+                    self.agent_executor.agent.apply_topo_context_action(
+                        topo_context_action,
+                        current_viewpoint=cur_obs["viewpoint"],
+                        visible_candidates=candidate_ids,
+                        source="same_turn_before_navigation",
+                    )
 
             # Make the action in Simulator
             if action not in self.env.env.sims[0].navigable_dict.keys():
@@ -418,6 +1054,10 @@ class NavAgent(BaseAgent):
                     return f"\nViewpointID '{action}' is not valid, agent not moved. DO NOT fabricate nonexistent IDs. The navigable viewpoints you can choose from current viewpoints are: {[key for key in navigable.keys()]}.\n\tCurrent Viewpoint:\n{feature}"
             else:
                 turned_angle, new_obs = self.make_equiv_action([action])
+                if getattr(self.config, "use_topo_conact", False):
+                    self.agent_executor.agent.record_topo_navigation(
+                        cur_obs["viewpoint"], action, turned_angle
+                    )
 
             # Update the current feature
             new_feature = new_obs['obs']
@@ -443,6 +1083,8 @@ class NavAgent(BaseAgent):
                 history = self.get_history(new_obs, turned_angle)
             
             self.agent_executor.agent.history.append(history)
+            if getattr(self.config, "use_conact", False):
+                self.agent_executor.agent.conact_memory_ready = False
             # Record single step detail
             if self.config.use_tool_chain:
                 detail = {
@@ -580,6 +1222,7 @@ class NavAgent(BaseAgent):
         """
 
         self.action_maker = self._create_make_action_tool(self.llm)
+        self.memory_update = self._create_memory_update_tool(self.llm)
         self.back_tracer = self._create_back_trace_tool(self.llm)
 
         tools = [
@@ -599,16 +1242,44 @@ class NavAgent(BaseAgent):
                 },
             )
         elif self.config.use_single_action:
-            tools = [self.action_maker]
-            prompt = PromptTemplate(
-                template=VLN_GPT4_PROMPT if self.config.llm_model_name == 'gpt-4' else VLN_GPT35_PROMPT,
-                input_variables=["action_plan", "init_observation", "agent_scratchpad"],
-                partial_variables={
+            if getattr(self.config, "use_topo_conact", False):
+                tools = [self.action_maker]
+            elif getattr(self.config, "use_conact", False):
+                tools = [self.memory_update, self.action_maker]
+            else:
+                tools = [self.action_maker]
+            if getattr(self.config, "use_topo_conact", False):
+                prompt_template = VLN_TOPO_CONACT_PROMPT
+                partial_variables = {
+                    "topo_context_action_description": TOPO_CONTEXT_ACTION_DESCRIPTION,
+                    "tool_descriptions": "\n".join(
+                        [f"{tool.name}: {tool.description}" for tool in tools]
+                    ),
+                }
+            elif getattr(self.config, "use_conact", False):
+                prompt_template = VLN_CONACT_PROMPT
+                partial_variables = {
+                    "conact_max_memory_updates": str(
+                        getattr(self.config, "conact_max_memory_updates", 4)
+                    ),
+                    "tool_descriptions": "\n".join(
+                        [f"{tool.name}: {tool.description}" for tool in tools]
+                    ),
+                }
+            else:
+                prompt_template = (
+                    VLN_GPT4_PROMPT if self.config.llm_model_name == 'gpt-4' else VLN_GPT35_PROMPT
+                )
+                partial_variables = {
                     "tool_names": ", ".join([tool.name for tool in tools]),
                     "tool_descriptions": "\n".join(
                         [f"{tool.name}: {tool.description}" for tool in tools]
                     ),
-                },
+                }
+            prompt = PromptTemplate(
+                template=prompt_template,
+                input_variables=["action_plan", "init_observation", "agent_scratchpad"],
+                partial_variables=partial_variables,
             )
         else:
             prompt = PromptTemplate(
@@ -624,7 +1295,12 @@ class NavAgent(BaseAgent):
         agent = VLNAgent(
             llm_chain=LLMChain(llm=self.llm, prompt=prompt),
             allowed_tools=[tool.name for tool in tools],
-            output_parser = self.output_parser
+            output_parser = self.output_parser,
+            use_conact=getattr(self.config, "use_conact", False),
+            use_topo_conact=getattr(self.config, "use_topo_conact", False),
+            conact_max_memory_updates=getattr(
+                self.config, "conact_max_memory_updates", 4
+            ),
         )
         return AgentExecutor.from_agent_and_tools(
             agent=agent, 
@@ -739,5 +1415,8 @@ class NavAgent(BaseAgent):
                 thought = action.log
                 self.traj[i]['llm_thought'].append(thought)
                 self.traj[i]['llm_observation'].append(observation)
+            if getattr(self.config, "use_conact", False) or getattr(self.config, "use_topo_conact", False):
+                self.traj[i]['conact_state'] = self.agent_executor.agent.get_conact_state()
+                self.traj[i]['conact_records'] = self.agent_executor.agent.conact_records or []
 
         return self.traj
