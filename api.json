@@ -1,0 +1,37 @@
+{
+  "provider": "micuapi",
+  "base_url": "https://www.micuapi.ai/v1",
+  "chat_completions_url": "https://www.micuapi.ai/v1/chat/completions",
+  "model": "deepseek-v4-pro",
+  "api_key": "sk-S2kVvNmMdRflGSjWMFStuE8yEKQ3xBUKryNGbdp9on7qeV6M",
+  "headers": {
+    "Authorization": "Bearer ${api_key}",
+    "Content-Type": "application/json",
+    "Accept": "application/json",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:149.0) Gecko/20100101 Firefox/149.0"
+  },
+  "request_body": {
+    "model": "deepseek-v4-pro",
+    "messages": [
+      {
+        "role": "user",
+        "content": "只回答 pong"
+      }
+    ],
+    "temperature": 0,
+    "max_tokens": 128,
+    "stream": false,
+    "enable_thinking": false
+  },
+  "navgpt_smoke30": {
+    "branch": "micu-deepseek-base",
+    "split": "R2R_val_unseen_instr_0_smoke30",
+    "output_dir": "/Users/liucongxiao/NavGPT/datasets/R2R/exprs/dsv4_base_smoke30",
+    "command": "MICU_API_KEY='YOUR_KEY' CLEAN_PREDS=1 OUTPUT_DIR='/Users/liucongxiao/NavGPT/datasets/R2R/exprs/dsv4_base_smoke30' bash nav_src/scripts/run_qwen_api.sh smoke30"
+  },
+  "notes": [
+    "Do not commit this file after filling api_key.",
+    "This config matches the non-streaming JSON test that returned content=pong.",
+    "NavGPT runner defaults to deepseek-v4-pro, stream=false, and enable_thinking=false on this branch."
+  ]
+}
